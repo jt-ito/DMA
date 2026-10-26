@@ -1,12 +1,48 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Play, Square, RotateCcw, Trash2, ShieldAlert, FileText, X, RefreshCw, Download, ArrowUp, ArrowDown, Copy, Activity, Settings, AlertCircle, Terminal } from 'lucide-react';
+import { Play, Square, RotateCcw, Trash2, ShieldAlert, FileText, X, RefreshCw, Download, ArrowUp, ArrowDown, Copy, Activity, Settings, AlertCircle, Terminal, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { DockerContainer } from '@/lib/docker';
 import { CustomModal } from './CustomModal';
 import { RemoteFileBrowser } from './RemoteFileBrowser';
 import { Environment } from '@/lib/executor';
+import { explainError } from '@/lib/errors';
+import { persist, hydrate } from '@/lib/ui-state-client';
 import styles from './ContainerList.module.css';
+
+type Proj = { name?: string, WorkingDir: string, ConfigFiles?: string, EnvironmentFiles?: string, containerNames: string[], containerIds?: string[] };
+
+// Last-known compose projects per environment, so a project that is down still gets a panel.
+function loadKnown(envId: string): Proj[] {
+  if (typeof window === 'undefined') return [];
+  try { return JSON.parse(localStorage.getItem(`knownProjects:${envId}`) || '[]'); } catch { return []; }
+}
+
+// Same folder can be spelled C:\x or C:/x/ depending on who reported it (docker labels vs the file browser)
+const normPath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+
+function saveKnown(envId: string, list: Proj[], replace = false) {
+  const merged = new Map<string, Proj>();
+  if (!replace) loadKnown(envId).forEach(p => merged.set(normPath(p.WorkingDir), p));
+  list.forEach(p => merged.set(normPath(p.WorkingDir), p));
+  persist(`knownProjects:${envId}`, [...merged.values()]);
+}
+
+function loadOrder(envId: string): string[] {
+  if (typeof window === 'undefined') return [];
+  try { return JSON.parse(localStorage.getItem(`projectOrder:${envId}`) || '[]'); } catch { return []; }
+}
+
+function collectProjects(list: DockerContainer[]): Proj[] {
+  const m = new Map<string, Proj>();
+  for (const c of list) {
+    if (!c.Project || !c.Service || !c.WorkingDir) continue;
+    if (!m.has(c.WorkingDir)) m.set(c.WorkingDir, { name: c.Project, WorkingDir: c.WorkingDir, ConfigFiles: c.ConfigFiles, EnvironmentFiles: c.EnvironmentFiles, containerNames: [], containerIds: [] });
+    m.get(c.WorkingDir)!.containerNames.push(c.Names);
+    m.get(c.WorkingDir)!.containerIds!.push(c.ID);
+  }
+  return Array.from(m.values());
+}
 
 interface Props {
   envId: string;
@@ -74,16 +110,16 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
   const [imageUpdates, setImageUpdates] = useState<Record<string, { available: boolean, remoteDigest: string, localDigest: string }>>({});
   
   const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false);
+  const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [browserTarget, setBrowserTarget] = useState<'compose' | 'env'>('compose');
 
-  type SortColumn = 'name' | 'state' | 'image' | 'composeProject';
+  type SortColumn = 'name' | 'state' | 'image';
   type SortDirection = 'asc' | 'desc';
-  
+
   const [sortColumn, setSortColumn] = useState<SortColumn>(() => {
-    if (typeof window !== 'undefined') {
-      return (localStorage.getItem('containerSortColumn') as SortColumn) || 'composeProject';
-    }
-    return 'composeProject';
+    // Older versions saved 'composeProject'; it no longer exists, so fall back to name.
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('containerSortColumn') : null;
+    return saved === 'state' || saved === 'image' ? saved : 'name';
   });
   
   const [sortDirection, setSortDirection] = useState<SortDirection>(() => {
@@ -94,6 +130,19 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
   });
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [knownTick, setKnownTick] = useState(0); // bump to re-read known projects after Forget
+  const readCollapsed = () => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem('collapsedProjects') || '[]')); } catch { return new Set<string>(); }
+  };
+  const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed);
+
+  // Pull the shared copy from the server, then re-read order/collapsed/known projects.
+  useEffect(() => {
+    hydrate().then(() => {
+      setCollapsed(readCollapsed());
+      setKnownTick(t => t + 1);
+    });
+  }, []);
 
   const handleBulkAction = async (action: string) => {
     const ids = Array.from(selectedIds);
@@ -196,15 +245,19 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
     message: string;
     onConfirm: () => void;
     onCancel?: () => void;
+    details?: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
   } | null>(null);
 
-  const showAlert = (title: string, message: string) => {
+  const showAlert = (title: string, message: string, details?: string) => {
     return new Promise<void>((resolve) => {
       setModalConfig({
         isOpen: true,
         type: 'alert',
         title,
         message,
+        details,
         onConfirm: () => {
           setModalConfig(null);
           resolve();
@@ -213,13 +266,16 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
     });
   };
 
-  const showConfirm = (title: string, message: string) => {
+  const showConfirm = (title: string, message: string, details?: string, labels?: { confirm?: string, cancel?: string }) => {
     return new Promise<boolean>((resolve) => {
       setModalConfig({
         isOpen: true,
         type: 'confirm',
         title,
         message,
+        details,
+        confirmLabel: labels?.confirm,
+        cancelLabel: labels?.cancel,
         onConfirm: () => {
           setModalConfig(null);
           resolve(true);
@@ -280,6 +336,9 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
           throw new Error(data.error || 'Failed to fetch containers');
         }
         if (Array.isArray(data)) {
+          // Remember compose projects so Update All can recover after a failed run tears them down.
+          const known = collectProjects(data);
+          if (known.length > 0) saveKnown(envId, known);
           setContainers(prev => {
             const nextContainers = [...data];
             const nextNames = new Set(data.map((c: DockerContainer) => c.Names));
@@ -492,72 +551,140 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
     }
   };
 
-  const handleUpdateAll = async () => {
-    if (containers.length === 0) {
-      return;
-    }
-
-    const composeContainers = containers.filter(c => c.Project && c.Service && c.WorkingDir);
-    if (composeContainers.length === 0) {
-       showAlert('Info', 'No compose containers found to update.');
-       return;
-    }
-    
-    const uniqueProjects = new Map<string, { WorkingDir: string, ConfigFiles?: string, EnvironmentFiles?: string, containerNames: string[] }>();
-    for (const c of composeContainers) {
-      if (!c.WorkingDir) continue;
-      if (!uniqueProjects.has(c.WorkingDir)) {
-        uniqueProjects.set(c.WorkingDir, {
-          WorkingDir: c.WorkingDir,
-          ConfigFiles: c.ConfigFiles,
-          EnvironmentFiles: c.EnvironmentFiles,
-          containerNames: []
-        });
-      }
-      uniqueProjects.get(c.WorkingDir)!.containerNames.push(c.Names);
-    }
-    const projects = Array.from(uniqueProjects.values());
-
-    const confirmed = await showConfirm('Update All', `Are you sure you want to update all ${projects.length} compose projects? This will take down all projects, prune system, pull new images, and bring them back up.`);
-    if (!confirmed) return;
-    
+  const runUpdate = async (projects: Proj[], title: string, prune: boolean) => {
     setUpdatingAll(true);
-    setUpdateAllStatus('Initializing update...');
-    
+    setUpdateAllStatus('Saving current images for rollback...');
+
+    // Remember which image each tag points to now. Old images survive until the prune at the very end,
+    // so if anything fails we can re-tag them and bring the projects back up.
+    let snapshot: { image: string, id: string }[] = [];
+    const ids = projects.flatMap(p => p.containerIds || []);
+    if (ids.length > 0) {
+      try {
+        const res = await apiPost('/api/compose/rollback', { action: 'snapshot', envId, containerIds: ids });
+        snapshot = (await res.json()).images || [];
+      } catch (e) {
+        console.warn('Rollback snapshot failed; continuing without rollback', e);
+      }
+    }
+
+    const composeArgs = (p: Proj) => ({ envId, workingDir: p.WorkingDir, configFiles: p.ConfigFiles, environmentFiles: p.EnvironmentFiles });
+
     try {
       // 1. Down all projects
       setUpdateAllStatus('Stopping projects...');
       for (const p of projects) {
         p.containerNames.forEach(name => setContainerState(name, 'stopping'));
-        await apiPost('/api/compose', { action: 'down', envId, workingDir: p.WorkingDir, configFiles: p.ConfigFiles, environmentFiles: p.EnvironmentFiles });
+        await apiPost('/api/compose', { action: 'down', ...composeArgs(p) });
       }
 
-      // 2. System prune
-      setUpdateAllStatus('Pruning old images and containers...');
-      projects.forEach(p => p.containerNames.forEach(name => setContainerState(name, 'cleaning')));
-      await apiPost('/api/compose', { action: 'system-prune', envId });
-
-      // 3. Pull all projects
+      // 2. Pull all projects
       setUpdateAllStatus('Pulling new images (this may take a while)...');
       for (const p of projects) {
         p.containerNames.forEach(name => setContainerState(name, 'pulling'));
-        await apiPost('/api/compose', { action: 'pull --ignore-pull-failures', envId, workingDir: p.WorkingDir, configFiles: p.ConfigFiles, environmentFiles: p.EnvironmentFiles });
+        await apiPost('/api/compose', { action: 'pull --ignore-pull-failures', ...composeArgs(p) });
       }
 
-      // 4. Up all projects
+      // 3. Up all projects
       setUpdateAllStatus('Starting projects...');
       for (const p of projects) {
         p.containerNames.forEach(name => setContainerState(name, 'starting'));
-        await apiPost('/api/compose', { action: 'up -d', envId, workingDir: p.WorkingDir, configFiles: p.ConfigFiles, environmentFiles: p.EnvironmentFiles });
+        await apiPost('/api/compose', { action: 'up -d', ...composeArgs(p) });
+      }
+
+      // 4. System prune last (host-wide, so only for Update All) so the old images stay available until now
+      if (prune) {
+        setUpdateAllStatus('Pruning old images and containers...');
+        projects.forEach(p => p.containerNames.forEach(name => setContainerState(name, 'cleaning')));
+        await apiPost('/api/compose', { action: 'system-prune', envId });
       }
     } catch (e) {
       console.error(e);
-      showAlert('Update All Failed', `${e instanceof Error ? e.message : String(e)}`);
+      const { summary, details } = explainError(e instanceof Error ? e.message : String(e));
+      setUpdatingAll(false); // lift the overlay so the dialog is usable
+      if (snapshot.length > 0 && await showConfirm(`${title} Failed`, `${summary}\n\nRoll back to the previous images and start the projects again?`, details, { confirm: 'Roll back', cancel: 'Leave as is' })) {
+        setUpdatingAll(true);
+        setUpdateAllStatus('Rolling back to previous images...');
+        try {
+          await apiPost('/api/compose/rollback', { action: 'restore', envId, images: snapshot });
+          for (const p of projects) {
+            p.containerNames.forEach(name => setContainerState(name, 'starting'));
+            await apiPost('/api/compose', { action: 'up -d', ...composeArgs(p) });
+          }
+        } catch (re) {
+          const r = explainError(re instanceof Error ? re.message : String(re));
+          showAlert('Rollback Failed', r.summary, r.details);
+        }
+      } else if (snapshot.length === 0) {
+        showAlert(`${title} Failed`, summary, details);
+      }
     }
 
     projects.forEach(p => p.containerNames.forEach(name => setContainerState(name, null)));
     fetchContainers();
     setUpdatingAll(false);
+  };
+
+  const handleUpdateAll = async () => {
+    let projects = collectProjects(containers);
+
+    // A failed run leaves projects torn down (no containers listed); fall back to the last known list.
+    if (projects.length === 0) projects = loadKnown(envId);
+    if (projects.length === 0) {
+      showAlert('Info', 'No compose projects known yet. Start your containers once (e.g. docker compose up -d) and refresh, then Update All will remember them.');
+      return;
+    }
+
+    const confirmed = await showConfirm('Update All', `Are you sure you want to update all ${projects.length} compose projects? This will take down all projects, prune system, pull new images, and bring them back up.`);
+    if (confirmed) await runUpdate(projects, 'Update All', true);
+  };
+
+  const handleProjectUpdate = async (p: Proj) => {
+    const confirmed = await showConfirm('Update Project', `Take down "${p.name || p.WorkingDir}", pull new images and bring it back up?`);
+    if (confirmed) await runUpdate([p], 'Update Project', false);
+  };
+
+  const handleProjectAction = async (p: Proj, action: 'down' | 'up -d') => {
+    if (action === 'down') {
+      const confirmed = await showConfirm('Down Project', `Take down all of "${p.name || p.WorkingDir}"? This stops and removes its containers and networks.`);
+      if (!confirmed) return;
+    }
+    p.containerNames.forEach(name => setContainerState(name, action === 'down' ? 'stopping' : 'starting'));
+    try {
+      await apiPost('/api/compose', { action, envId, workingDir: p.WorkingDir, configFiles: p.ConfigFiles, environmentFiles: p.EnvironmentFiles });
+    } catch (e) {
+      const { summary, details } = explainError(e instanceof Error ? e.message : String(e));
+      showAlert(action === 'down' ? 'Down Project Failed' : 'Start Project Failed', summary, details);
+    }
+    p.containerNames.forEach(name => setContainerState(name, null));
+    fetchContainers();
+  };
+
+  const forgetProject = (p: Proj) => {
+    saveKnown(envId, loadKnown(envId).filter(k => normPath(k.WorkingDir) !== normPath(p.WorkingDir)), true);
+    setKnownTick(t => t + 1);
+  };
+
+  const handleAddProject = (filePath?: string) => {
+    setAddProjectOpen(false);
+    const sep = filePath?.includes('\\') ? '\\' : '/';
+    const dir = filePath ? filePath.substring(0, filePath.lastIndexOf(sep)) : '';
+    if (!filePath || !dir) {
+      showAlert('Add Project', 'Could not work out the folder for that file. Try selecting it again.');
+      return;
+    }
+    // Env file is left to compose's auto-detection (docker-compose.env, .env, stack.env in the same folder)
+    saveKnown(envId, [{ name: dir.split(/[\\/]/).filter(Boolean).pop(), WorkingDir: dir, ConfigFiles: filePath, containerNames: [], containerIds: [] }]);
+    setKnownTick(t => t + 1);
+  };
+
+  const toggleCollapsed = (key: string) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      persist('collapsedProjects', [...next]);
+      return next;
+    });
   };
 
   const handleViewStats = async (container: DockerContainer) => {
@@ -706,16 +833,119 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
         valA = a.Image;
         valB = b.Image;
         break;
-      case 'composeProject':
-        valA = a.Project || '';
-        valB = b.Project || '';
-        break;
     }
     
     if (valA < valB) return sortDirection === 'asc' ? -1 : 1;
     if (valA > valB) return sortDirection === 'asc' ? 1 : -1;
     return 0;
   });
+
+  type Group = { key: string, name: string, items: DockerContainer[], proj?: Proj, ghost: boolean };
+  const groups: Group[] = (() => {
+    const m = new Map<string, Group>();
+    for (const c of sortedContainers) {
+      const isCompose = c.Project && c.Service && c.WorkingDir;
+      const key = isCompose ? c.WorkingDir! : '__standalone';
+      if (!m.has(key)) m.set(key, { key, name: isCompose ? c.Project! : 'Standalone', items: [], ghost: false });
+      m.get(key)!.items.push(c);
+    }
+    m.forEach(g => { g.proj = collectProjects(g.items)[0]; });
+    // knownTick forces a re-read after "Forget"
+    void knownTick;
+    const liveDirs = new Set([...m.keys()].map(normPath));
+    for (const p of loadKnown(envId)) {
+      if (!liveDirs.has(normPath(p.WorkingDir))) m.set(p.WorkingDir, { key: p.WorkingDir, name: p.name || p.WorkingDir, items: [], proj: p, ghost: true });
+    }
+    // User-chosen order first (see moveGroup), anything new falls back to alphabetical; Standalone always last.
+    const order = loadOrder(envId);
+    const rank = (k: string) => { const i = order.indexOf(k); return i === -1 ? Infinity : i; };
+    return [...m.values()].sort((a, b) =>
+      a.key === '__standalone' ? 1 : b.key === '__standalone' ? -1
+      : rank(a.key) - rank(b.key) || a.name.localeCompare(b.name));
+  })();
+
+  const moveGroup = (key: string, dir: -1 | 1) => {
+    const keys = groups.map(g => g.key).filter(k => k !== '__standalone');
+    const i = keys.indexOf(key);
+    const j = i + dir;
+    if (i === -1 || j < 0 || j >= keys.length) return;
+    [keys[i], keys[j]] = [keys[j], keys[i]];
+    persist(`projectOrder:${envId}`, keys);
+    setKnownTick(t => t + 1);
+  };
+
+  const toggleGroupSelect = (g: Group, checked: boolean) => {
+    const next = new Set(selectedIds);
+    g.items.forEach(c => (checked ? next.add(c.ID) : next.delete(c.ID)));
+    setSelectedIds(next);
+  };
+
+  const renderGroupHeader = (g: Group) => {
+    const running = g.items.filter(c => (granularStates[c.Names] || c.State) === 'running').length;
+    const selCount = g.items.filter(c => selectedIds.has(c.ID)).length;
+    const isCollapsed = collapsed.has(g.key);
+    return (
+      <div className={styles.projectHeader}>
+        <button className={styles.projectToggle} onClick={() => toggleCollapsed(g.key)} title={isCollapsed ? 'Expand' : 'Collapse'}>
+          {isCollapsed ? <ChevronRight size={18} /> : <ChevronDown size={18} />}
+          <strong>{g.name}</strong>
+        </button>
+        <span className={styles.muted}>{g.ghost ? 'Not running' : `${running}/${g.items.length} running`}</span>
+        {isCollapsed && selCount > 0 && <span className="badge badge-success">{selCount} selected</span>}
+        {g.key !== '__standalone' && (() => {
+          const keys = groups.map(x => x.key).filter(k => k !== '__standalone');
+          const i = keys.indexOf(g.key);
+          return (
+            <div className={styles.projectActions} style={{ marginLeft: 0 }}>
+              {i > 0 && (
+                <button className={styles.actionBtn} title="Move up" onClick={() => moveGroup(g.key, -1)}>
+                  <ArrowUp size={16} />
+                </button>
+              )}
+              {i < keys.length - 1 && (
+                <button className={styles.actionBtn} title="Move down" onClick={() => moveGroup(g.key, 1)}>
+                  <ArrowDown size={16} />
+                </button>
+              )}
+            </div>
+          );
+        })()}
+        {g.proj && (
+          <div className={styles.projectActions}>
+            {g.ghost ? (
+              <>
+                <button className={styles.actionBtn} title="Start project" onClick={() => handleProjectAction(g.proj!, 'up -d')} disabled={updatingAll}>
+                  <Play size={16} /> <span className={styles.hideMobileText}>Start</span>
+                </button>
+                <button className={styles.actionBtn} title="Forget this project" onClick={() => forgetProject(g.proj!)} disabled={updatingAll}>
+                  <X size={16} />
+                </button>
+              </>
+            ) : (
+              <>
+                <button className={`${styles.actionBtn} ${styles.primary}`} title="Update project (down, pull, up)" onClick={() => handleProjectUpdate(g.proj!)} disabled={updatingAll}>
+                  <RefreshCw size={16} /> <span className={styles.hideMobileText}>Update</span>
+                </button>
+                <button className={`${styles.actionBtn} ${styles.warning}`} title="Down project" onClick={() => handleProjectAction(g.proj!, 'down')} disabled={updatingAll}>
+                  <ShieldAlert size={16} /> <span className={styles.hideMobileText}>Down</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const emptyNotice = (
+    <div className={styles.empty}>
+      <p>No containers or projects yet.</p>
+      <p className={styles.muted}>Add a docker-compose.yml to see it here and start it.</p>
+      <button className="glass-button" onClick={() => setAddProjectOpen(true)} style={{ marginTop: '1rem' }}>
+        <Plus size={16} /> Add Project
+      </button>
+    </div>
+  );
 
   if (error) return (
     <div className={`glass-panel ${styles.panel}`}>
@@ -747,11 +977,18 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
       <div className={styles.panelHeader}>
         <h3>Containers</h3>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
-
-          <button 
+          <button
+            className="glass-button"
+            onClick={() => setAddProjectOpen(true)}
+            disabled={updatingAll}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+          >
+            <Plus size={16} /> Add Project
+          </button>
+          <button
             className="glass-button" 
             onClick={handleUpdateAll} 
-            disabled={updatingAll || containers.length === 0}
+            disabled={updatingAll}
             style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
           >
             <RefreshCw size={16} className={updatingAll ? styles.spin : ''} /> 
@@ -763,7 +1000,7 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
         </div>
       </div>
       
-      <div className={`${styles.tableContainer} ${styles.desktopTable}`}>
+      <div className={styles.desktopTable}>
         {(() => {
           if (selectedIds.size === 0) return null;
           const hasSelectedCompose = containers.some(c => selectedIds.has(c.ID) && c.Project && c.Service && c.WorkingDir);
@@ -808,21 +1045,19 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             </div>
           );
         })()}
+        {groups.map(g => (
+        <div key={g.key} className={styles.projectCard}>
+        {renderGroupHeader(g)}
+        {!collapsed.has(g.key) && g.items.length > 0 && (
         <table className={styles.table}>
           <thead>
             <tr>
               <th style={{ width: '40px' }}>
-                <label className={styles.customCheckbox} title="Select All Visible">
-                  <input 
-                    type="checkbox" 
-                    checked={sortedContainers.length > 0 && selectedIds.size === sortedContainers.length}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSelectedIds(new Set(sortedContainers.map(c => c.ID)));
-                      } else {
-                        setSelectedIds(new Set());
-                      }
-                    }}
+                <label className={styles.customCheckbox} title="Select All In Project">
+                  <input
+                    type="checkbox"
+                    checked={g.items.every(c => selectedIds.has(c.ID))}
+                    onChange={(e) => toggleGroupSelect(g, e.target.checked)}
                   />
                   <span className={styles.checkmark}></span>
                 </label>
@@ -842,16 +1077,12 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
                   Image {sortColumn === 'image' && (sortDirection === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
                 </div>
               </th>
-              <th onClick={() => handleSort('composeProject')} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                  Compose Project {sortColumn === 'composeProject' && (sortDirection === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />)}
-                </div>
-              </th>
+              <th>Service</th>
               <th className={styles.actionsColumn}>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {sortedContainers.map(c => {
+            {g.items.map(c => {
               const granularState = granularStates[c.Names];
               const displayState = granularState || c.State;
               const isRunning = displayState === 'running';
@@ -938,12 +1169,7 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
                   </td>
                   <td className={styles.imageCell} title={c.Image}>{c.Image}</td>
                   <td>
-                    {isCompose ? (
-                      <div className={styles.composeInfo}>
-                        <span className={styles.projectText}>{c.Project}</span>
-                        <span className={styles.serviceText}>{c.Service}</span>
-                      </div>
-                    ) : '-'}
+                    {isCompose ? <span className={styles.serviceText}>{c.Service}</span> : '-'}
                   </td>
                   <td className={styles.actionsColumn}>
                     <div className={styles.actions}>
@@ -1013,8 +1239,11 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             })}
           </tbody>
         </table>
-        {containers.length === 0 && !loading && (
-          <div className={styles.empty}>No containers found in this environment.</div>
+        )}
+        </div>
+        ))}
+        {groups.length === 0 && !loading && (
+          emptyNotice
         )}
       </div>
 
@@ -1038,13 +1267,13 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             <span className={styles.muted}>Sort by:</span>
           </div>
           <div className={styles.sortChips}>
-            {(['name', 'state', 'image', 'composeProject'] as SortColumn[]).map(col => (
+            {(['name', 'state', 'image'] as SortColumn[]).map(col => (
               <button 
                 key={col}
                 className={`${styles.sortChip} ${sortColumn === col ? styles.activeSortChip : ''}`}
                 onClick={() => handleSort(col)}
               >
-                {col === 'name' ? 'Name' : col === 'state' ? 'State' : col === 'image' ? 'Image' : 'Project'}
+                {col === 'name' ? 'Name' : col === 'state' ? 'State' : 'Image'}
                 {sortColumn === col && (
                   <span className={styles.sortIcon}>
                     {sortDirection === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
@@ -1100,15 +1329,18 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
         );
       })()}
 
-        {sortedContainers.map(c => {
+        {groups.map(g => (
+        <div key={g.key} className={styles.projectCard}>
+        {renderGroupHeader(g)}
+        {!collapsed.has(g.key) && g.items.map(c => {
           const granularState = granularStates[c.Names];
           const displayState = granularState || c.State;
           const isRunning = displayState === 'running';
           const isCompose = c.Project && c.Service && c.WorkingDir;
           const isLoading = granularState != null;
-          
-          const badgeClass = 
-            displayState === 'running' ? 'badge-success' : 
+
+          const badgeClass =
+            displayState === 'running' ? 'badge-success' :
             displayState === 'pulling' ? 'badge-pulling' :
             displayState === 'starting' ? 'badge-starting' :
             displayState === 'cleaning' ? 'badge-cleaning' :
@@ -1153,10 +1385,6 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
 
               {isCompose && (
                 <div className={styles.composeInfo}>
-                  <div className={styles.labeledRow}>
-                    <span className={styles.muted}>Project:</span>
-                    <span className={styles.projectText}>{c.Project}</span>
-                  </div>
                   <div className={styles.labeledRow}>
                     <span className={styles.muted}>Service:</span>
                     <span className={styles.serviceText}>{c.Service}</span>
@@ -1270,8 +1498,10 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             </div>
           );
         })}
-        {containers.length === 0 && !loading && (
-          <div className={styles.empty}>No containers found in this environment.</div>
+        </div>
+        ))}
+        {groups.length === 0 && !loading && (
+          emptyNotice
         )}
       </div>
 
@@ -1503,6 +1733,15 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {addProjectOpen && (
+        <RemoteFileBrowser
+          envId={envId}
+          allowedExtensions={['.yml', '.yaml']}
+          onClose={() => setAddProjectOpen(false)}
+          onFileSelect={(_content: string, filePath?: string) => handleAddProject(filePath)}
+        />
       )}
 
       {remoteBrowserOpen && (

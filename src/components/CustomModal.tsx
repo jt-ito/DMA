@@ -10,9 +10,13 @@ interface CustomModalProps {
   onConfirm: () => void;
   onCancel?: () => void;
   copyText?: string;
+  details?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
 }
 
-export function CustomModal({ isOpen, type, title, message, onConfirm, onCancel, copyText }: CustomModalProps) {
+export function CustomModal({ isOpen, type, title, message, onConfirm, onCancel, copyText: copyProp, details, confirmLabel, cancelLabel }: CustomModalProps) {
+  const copyText = copyProp ?? details;
   const [copied, setCopied] = useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -50,6 +54,12 @@ export function CustomModal({ isOpen, type, title, message, onConfirm, onCancel,
           {title}
         </h3>
         <div className={styles.message}>{message}</div>
+        {details && (
+          <details className={styles.details}>
+            <summary>Technical details</summary>
+            <pre>{details}</pre>
+          </details>
+        )}
         <div className={styles.actions}>
           {copyText && (
             <button className={styles.button} onClick={handleCopy} style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -58,10 +68,10 @@ export function CustomModal({ isOpen, type, title, message, onConfirm, onCancel,
             </button>
           )}
           {type === 'confirm' && onCancel && (
-            <button className={styles.button} onClick={onCancel}>Cancel</button>
+            <button className={styles.button} onClick={onCancel}>{cancelLabel ?? 'Cancel'}</button>
           )}
           <button className={`${styles.button} ${styles.buttonPrimary}`} onClick={onConfirm}>
-            {type === 'confirm' ? 'Confirm' : 'OK'}
+            {confirmLabel ?? (type === 'confirm' ? 'Confirm' : 'OK')}
           </button>
         </div>
       </div>

@@ -155,6 +155,41 @@
   color: white;
 }
 
+.projectCard {
+  border: 1px solid var(--border-glass);
+  border-radius: 12px;
+  padding: 0.75rem;
+  margin-bottom: 1rem;
+  background: var(--bg-glass);
+  overflow-x: auto;
+}
+
+.projectHeader {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.25rem 0.25rem 0.5rem;
+}
+
+.projectToggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 1.05rem;
+  cursor: pointer;
+  padding: 0;
+}
+
+.projectActions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
 .empty {
   padding: 3rem;
   text-align: center;
@@ -259,6 +294,10 @@
 }
 
 .desktopBulkActionBar {
+  position: sticky;
+  top: -2rem; /* cancels .main's 2rem padding so it pins flush to the top edge */
+  z-index: 20;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
   background: var(--bg-secondary);
   border: 1px solid var(--border-glass);
   border-radius: 8px;

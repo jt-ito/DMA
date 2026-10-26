@@ -35,6 +35,7 @@ export function ComposeEditor({ envId, onDeployStart, onDeployEnd }: Props) {
   const [loading, setLoading] = useState(true);
   const [deploying, setDeploying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [missingFile, setMissingFile] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [env, setEnv] = useState<Environment | null>(null);
   const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false);
@@ -193,6 +194,7 @@ export function ComposeEditor({ envId, onDeployStart, onDeployEnd }: Props) {
             body: JSON.stringify({ envId, path: loadedFilePath })
           });
           const data = await res.json();
+          setMissingFile(res.ok ? null : loadedFilePath);
           if (res.ok && data.content !== undefined && data.content !== lastSavedContentRef.current) {
             lastSavedContentRef.current = data.content;
             setYamlContent(data.content);
@@ -436,6 +438,11 @@ export function ComposeEditor({ envId, onDeployStart, onDeployEnd }: Props) {
         </p>
       </div>
 
+      {missingFile && (
+        <div className={styles.error}>
+          Compose file not found at <code>{missingFile}</code>. If you moved it, click “Select Compose File” to point to the new location.
+        </div>
+      )}
       {error && <div className={styles.error}>{error}</div>}
       {success && <div className={styles.success}>{success}</div>}
 

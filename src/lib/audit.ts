@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 
 const MAX_LOG_SIZE = 10 * 1024 * 1024; // 10MB
+const MAX_BACKUP_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export function logAudit(action: string, user: string, ip: string, details: any) {
   try {
@@ -25,10 +26,10 @@ export function logAudit(action: string, user: string, ip: string, details: any)
             .filter(f => f.startsWith('audit-') && f.endsWith('.log'))
             .sort((a, b) => b.localeCompare(a)); // Sort descending (newest first)
             
-          if (files.length > MAX_BACKUPS) {
-            const filesToDelete = files.slice(MAX_BACKUPS);
-            filesToDelete.forEach(f => fs.unlinkSync(path.join(dataDir, f)));
-          }
+          // Also drop anything older than 30 days (file name is audit-<epoch ms>.log)
+          const cutoff = Date.now() - MAX_BACKUP_AGE_MS;
+          const expired = files.filter(f => Number(f.slice(6, -4)) < cutoff);
+          new Set([...files.slice(MAX_BACKUPS), ...expired]).forEach(f => fs.unlinkSync(path.join(dataDir, f)));
         } catch (cleanupError) {
           console.error('Failed to cleanup old audit logs:', cleanupError);
         }

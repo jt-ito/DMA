@@ -43,6 +43,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid input', details: error.issues }, { status: 400 });
     }
     console.error('Error in compose:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json({ error: String(error?.stderr?.trim() || error?.message || 'Internal Server Error').slice(0, 4000) }, { status: 500 });
   }
 }

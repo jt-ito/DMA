@@ -599,7 +599,8 @@
 
         // Console
         const consoleOutput = document.getElementById('consoleOutput');
-        
+        const MAX_LOG_LINES = 2000;
+
         function appendLog(line) {
             const div = document.createElement('div');
             div.className = 'log-line';
@@ -608,6 +609,8 @@
             else if (line.includes('SUCCESS:')) div.classList.add('success');
             div.textContent = line;
             consoleOutput.appendChild(div);
+            // Keep only the latest lines; the console otherwise grows without limit while the launcher stays open
+            while (consoleOutput.childElementCount > MAX_LOG_LINES) consoleOutput.firstElementChild.remove();
             consoleOutput.scrollTop = consoleOutput.scrollHeight;
         }
 
