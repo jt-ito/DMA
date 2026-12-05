@@ -69,7 +69,18 @@ function killPort3000() {
   }
 }
 
+// Next.js saves rendered pages here while running. Installing an update over an old version keeps that folder,
+// and the new server would serve the old pages, which point to scripts and styles that no longer exist.
+function clearPageCache() {
+  try {
+    fs.rmSync(path.join(__dirname, '.next', 'server', 'route-cache'), { recursive: true, force: true });
+  } catch (e) {
+    console.error('WARNING: Could not clear the old page cache:', e.message);
+  }
+}
+
 async function main() {
+  clearPageCache();
   const isLoaded = loadEnv();
   
   if (!isLoaded) {
