@@ -40,6 +40,10 @@ export async function POST(request: Request) {
 
   limiter.reset('login');
   logAudit('login', 'admin', ip, {});
+  // Only the hash is stored, so a short password can only be noticed here. The launcher highlights "WARNING:" lines.
+  if (password.length < 12) {
+    console.warn('WARNING: Your admin password is shorter than 12 characters. Change it in the launcher settings, then restart the server.');
+  }
 
   // Create JWT session
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h
