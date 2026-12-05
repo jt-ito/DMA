@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock } from 'lucide-react';
 import styles from './page.module.css';
@@ -11,6 +11,9 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  // False in the server-rendered page, true once React is running. Until then a submit would only reload
+  // the page and clear the fields, so the button stays disabled (which also blocks the Enter key).
+  const ready = useSyncExternalStore(() => () => {}, () => true, () => false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,7 +51,7 @@ export default function LoginPage() {
 
         {error && <div className={styles.error}>{error}</div>}
 
-        <form onSubmit={handleLogin} className={styles.form}>
+        <form method="post" onSubmit={handleLogin} className={styles.form}>
           <div className={styles.inputGroup}>
             <input 
               type="text" 
@@ -68,7 +71,7 @@ export default function LoginPage() {
               required
             />
           </div>
-          <button type="submit" className={`glass-button ${styles.submitBtn}`} disabled={loading}>
+          <button type="submit" className={`glass-button ${styles.submitBtn}`} disabled={!ready || loading}>
             {loading ? 'Authenticating...' : 'Login'}
           </button>
         </form>

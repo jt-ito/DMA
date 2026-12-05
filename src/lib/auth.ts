@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
+import { sessionVersion } from './session-version';
 
 const secretKey = process.env.JWT_SECRET;
 
@@ -10,7 +11,7 @@ export async function encrypt(payload: any) {
   if (!process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET is not configured');
   }
-  return await new SignJWT(payload)
+  return await new SignJWT({ ...payload, sv: sessionVersion() })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('24h')
@@ -24,6 +25,7 @@ export async function decrypt(input: string): Promise<any> {
   const { payload } = await jwtVerify(input, key, {
     algorithms: ['HS256'],
   });
+  if (payload.sv !== sessionVersion()) throw new Error('Session revoked');
   return payload;
 }
 

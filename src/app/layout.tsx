@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { SessionGuard } from '@/components/SessionGuard';
 
 export const metadata: Metadata = {
   title: 'Docker Manager',
@@ -21,6 +22,7 @@ export default function RootLayout({
   return (
     <html lang="en" data-theme="dark" suppressHydrationWarning>
       <body suppressHydrationWarning>
+        <SessionGuard />
         {children}
       </body>
     </html>

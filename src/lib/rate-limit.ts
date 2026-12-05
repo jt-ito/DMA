@@ -12,6 +12,7 @@ export default function rateLimit(options?: RateLimitOptions) {
   });
 
   return {
+    reset: (token: string) => tokenCache.delete(token),
     check: (limit: number, token: string) =>
       new Promise<void>((resolve, reject) => {
         const tokenCount = (tokenCache.get(token) as number[]) || [0];

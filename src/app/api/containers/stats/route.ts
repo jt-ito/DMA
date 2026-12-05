@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getEnvironment } from '@/lib/store';
 import { getContainerStats } from '@/lib/docker';
-import { EnvIdSchema } from '@/lib/validations';
+import { EnvIdSchema, ContainerIdSchema } from '@/lib/validations';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
     if (!env) {
       return NextResponse.json({ error: 'Environment not found' }, { status: 404 });
     }
-    const stats = await getContainerStats(env, containerId);
+    const stats = await getContainerStats(env, ContainerIdSchema.parse(containerId));
     return NextResponse.json(stats);
   } catch (error: any) {
     if (error instanceof z.ZodError) {

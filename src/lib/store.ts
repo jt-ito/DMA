@@ -19,6 +19,12 @@ export function getEnvironments(): Environment[] {
   return JSON.parse(data);
 }
 
+// The file holds SSH secrets, so keep it readable by the owner only (no effect on Windows)
+function writeEnvironments(envs: Environment[]) {
+  fs.writeFileSync(dataFile, JSON.stringify(envs, null, 2), { mode: 0o600 });
+  fs.chmodSync(dataFile, 0o600);
+}
+
 export function saveEnvironment(env: Environment) {
   const envs = getEnvironments();
   const index = envs.findIndex(e => e.id === env.id);
@@ -27,14 +33,14 @@ export function saveEnvironment(env: Environment) {
   } else {
     envs.push(env);
   }
-  fs.writeFileSync(dataFile, JSON.stringify(envs, null, 2));
+  writeEnvironments(envs);
 }
 
 export function deleteEnvironment(id: string) {
   if (id === 'local') return; // Cannot delete local
   let envs = getEnvironments();
   envs = envs.filter(e => e.id !== id);
-  fs.writeFileSync(dataFile, JSON.stringify(envs, null, 2));
+  writeEnvironments(envs);
 }
 
 export function getEnvironment(id: string): Environment | undefined {

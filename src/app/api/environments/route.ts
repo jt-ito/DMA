@@ -1,19 +1,33 @@
 import { NextResponse } from 'next/server';
-import { getEnvironments, saveEnvironment, deleteEnvironment } from '@/lib/store';
+import { getEnvironments, getEnvironment, saveEnvironment, deleteEnvironment } from '@/lib/store';
+import type { Environment } from '@/lib/executor';
 import { EnvironmentSchema, EnvIdSchema } from '@/lib/validations';
 import { z } from 'zod';
 
+// SSH secrets stay on the server
+function withoutSecrets({ password, privateKey, ...rest }: Environment) {
+  return rest;
+}
+
 export async function GET() {
-  const envs = getEnvironments();
-  return NextResponse.json(envs);
+  return NextResponse.json(getEnvironments().map(withoutSecrets));
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const validatedData = EnvironmentSchema.parse(body);
-    saveEnvironment(validatedData);
-    return NextResponse.json({ success: true, environment: validatedData });
+    // The browser never receives secrets, so keep the saved ones unless new ones are sent. Not when the
+    // server or user changes: that would hand the saved password to a different machine.
+    const existing = getEnvironment(validatedData.id);
+    const sameTarget = existing && existing.host === validatedData.host && existing.username === validatedData.username;
+    const merged: Environment = {
+      ...(existing && withoutSecrets(existing)),
+      ...(sameTarget && { password: existing.password, privateKey: existing.privateKey }),
+      ...validatedData,
+    };
+    saveEnvironment(merged);
+    return NextResponse.json({ success: true, environment: withoutSecrets(merged) });
   } catch (error: any) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Invalid input', details: error.issues }, { status: 400 });

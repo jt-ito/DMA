@@ -3,6 +3,7 @@ import { getEnvironment } from '@/lib/store';
 import { executeCommand } from '@/lib/executor';
 import { FsReadSchema } from '@/lib/validations';
 import { z } from 'zod';
+import { assertComposeFile, ForbiddenPathError } from '@/lib/file-guard';
 
 const missCounts = new Map<string, number>();
 
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
     if (!env) {
       return NextResponse.json({ error: 'Environment not found' }, { status: 404 });
     }
+    
+    assertComposeFile(env, path);
     
     if (env.type === 'local') {
       const fs = await import('fs/promises');
@@ -39,6 +42,9 @@ export async function POST(request: Request) {
     missCounts.delete(key);
     return NextResponse.json({ content: stdout });
   } catch (error: any) {
+    if (error instanceof ForbiddenPathError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Invalid input', details: error.issues }, { status: 400 });
     }

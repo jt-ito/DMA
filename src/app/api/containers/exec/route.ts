@@ -3,6 +3,7 @@ import { getEnvironment } from '@/lib/store';
 import { executeCommand } from '@/lib/executor';
 import { ContainerExecSchema } from '@/lib/validations';
 import { z } from 'zod';
+import { logAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,8 @@ export async function POST(request: Request) {
     if (!env) {
       return NextResponse.json({ error: 'Environment not found' }, { status: 404 });
     }
+
+    logAudit('container_exec', 'admin', request.headers.get('x-forwarded-for') || 'unknown', { envId, containerId, command });
 
     // Use sh -c to execute the arbitrary command string
     // e.g., docker exec -i <container_id> sh -c "<command>"

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getEnvironment } from '@/lib/store';
 import { getLocalImageDigest } from '@/lib/docker';
-import { EnvIdSchema } from '@/lib/validations';
+import { EnvIdSchema, ImageRefSchema } from '@/lib/validations';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +21,8 @@ export async function GET(request: Request) {
     if (!env) {
       return NextResponse.json({ error: 'Environment not found' }, { status: 404 });
     }
+
+    ImageRefSchema.parse(imageName);
 
     let repo = imageName;
     let tag = 'latest';

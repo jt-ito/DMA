@@ -69,8 +69,8 @@ fn complete_setup(username: String, password: String, port: String) -> Result<()
         return Err("App is already configured".to_string());
     }
 
-    if password.len() < 4 {
-        return Err("Password must be at least 4 characters".to_string());
+    if password.len() < 12 {
+        return Err("Password must be at least 12 characters".to_string());
     }
 
     let mut config_dir = std::env::var("USERPROFILE")
@@ -193,8 +193,8 @@ fn update_settings(
     let final_hash = if let Some(new_pass) = password {
         if new_pass.is_empty() {
             old_hash
-        } else if new_pass.len() < 4 {
-            return Err("Password must be at least 4 characters".to_string());
+        } else if new_pass.len() < 12 {
+            return Err("Password must be at least 12 characters".to_string());
         } else {
             hash(new_pass, DEFAULT_COST).map_err(|e| e.to_string())?
         }

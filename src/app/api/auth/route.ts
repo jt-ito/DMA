@@ -1,32 +1,27 @@
 import { NextResponse } from 'next/server';
-import { encrypt } from '@/lib/auth';
+import { encrypt, getSession } from '@/lib/auth';
+import { revokeSessions } from '@/lib/session-version';
+import { logAudit } from '@/lib/audit';
 import { cookies } from 'next/headers';
 import bcrypt from 'bcryptjs';
 import rateLimit from '@/lib/rate-limit';
 
-const limiter = rateLimit({
-  interval: 60 * 1000, // 60 seconds
-  uniqueTokenPerInterval: 500,
-});
+const limiter = rateLimit({ interval: 5 * 60 * 1000 });
 
 export async function POST(request: Request) {
-  // Rate limiting based on IP
-  const ip = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || '127.0.0.1';
+  const ip = request.headers.get('x-forwarded-for') || 'unknown'; // for the log only: callers can fake it
+  // One shared counter, because anything per-address can be dodged by faking the address.
+  // ponytail: someone hammering the login can lock you out for 5 minutes; restarting the server clears it.
   try {
-    await limiter.check(5, ip); // 5 login attempts per minute per IP
+    await limiter.check(11, 'login'); // 10 attempts per 5 minutes, cleared by a successful login
   } catch {
-    return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+    return NextResponse.json({ error: 'Too many login attempts. Try again in 5 minutes.' }, { status: 429 });
   }
 
   const { username, password } = await request.json();
 
-  if (!username || !password) {
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
     return NextResponse.json({ error: 'Missing username or password' }, { status: 400 });
-  }
-
-  const expectedUsername = process.env.ADMIN_USERNAME;
-  if (expectedUsername && username !== expectedUsername) {
-    return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
   }
 
   const hash = process.env.ADMIN_PASSWORD_HASH;
@@ -35,10 +30,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
   }
 
-  const isValid = await bcrypt.compare(password, hash);
-  if (!isValid) {
+  // Always hash, so response time does not reveal whether the username exists
+  const passwordMatches = await bcrypt.compare(password, hash);
+  const expectedUsername = process.env.ADMIN_USERNAME;
+  if (!passwordMatches || (expectedUsername && username !== expectedUsername)) {
+    logAudit('login_failed', 'unknown', ip, {});
     return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
   }
+
+  limiter.reset('login');
+  logAudit('login', 'admin', ip, {});
 
   // Create JWT session
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h
@@ -58,6 +59,8 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE() {
+  // Logging out ends every session, including a copied cookie. Only a valid session may do that.
+  if (await getSession()) revokeSessions();
   const cookieStore = await cookies();
   cookieStore.set('session', '', {
     httpOnly: true,

@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Play, Square, RotateCcw, Trash2, ShieldAlert, FileText, X, RefreshCw, Download, ArrowUp, ArrowDown, Copy, Activity, Settings, AlertCircle, Terminal, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { Play, Square, RotateCcw, Trash2, ShieldAlert, FileText, X, RefreshCw, Download, ArrowUp, ArrowDown, Activity, Settings, AlertCircle, Terminal, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { DockerContainer } from '@/lib/docker';
 import { CustomModal } from './CustomModal';
 import { RemoteFileBrowser } from './RemoteFileBrowser';
+import { CopyButton } from './CopyButton';
+import { ProjectConsole } from './ProjectConsole';
 import { Environment } from '@/lib/executor';
 import { explainError } from '@/lib/errors';
 import { persist, hydrate } from '@/lib/ui-state-client';
@@ -111,6 +113,7 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
   
   const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false);
   const [addProjectOpen, setAddProjectOpen] = useState(false);
+  const [consoleTarget, setConsoleTarget] = useState<{ title: string, cwd?: string, configFiles?: string, environmentFiles?: string } | null>(null);
   const [browserTarget, setBrowserTarget] = useState<'compose' | 'env'>('compose');
 
   type SortColumn = 'name' | 'state' | 'image';
@@ -286,14 +289,6 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
         }
       });
     });
-  };
-
-  const handleCopyLogs = async () => {
-    try {
-      await navigator.clipboard.writeText(currentLogs);
-    } catch (err) {
-      console.error('Failed to copy logs:', err);
-    }
   };
 
   const handleExportLogs = () => {
@@ -914,6 +909,9 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
           <div className={styles.projectActions}>
             {g.ghost ? (
               <>
+                <button className={styles.actionBtn} title="Open a console in this project's folder" onClick={() => setConsoleTarget({ title: g.name, cwd: g.proj!.WorkingDir, configFiles: g.proj!.ConfigFiles, environmentFiles: g.proj!.EnvironmentFiles })}>
+                  <Terminal size={16} /> <span className={styles.hideMobileText}>Console</span>
+                </button>
                 <button className={styles.actionBtn} title="Start project" onClick={() => handleProjectAction(g.proj!, 'up -d')} disabled={updatingAll}>
                   <Play size={16} /> <span className={styles.hideMobileText}>Start</span>
                 </button>
@@ -923,6 +921,9 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
               </>
             ) : (
               <>
+                <button className={styles.actionBtn} title="Open a console in this project's folder" onClick={() => setConsoleTarget({ title: g.name, cwd: g.proj!.WorkingDir, configFiles: g.proj!.ConfigFiles, environmentFiles: g.proj!.EnvironmentFiles })}>
+                  <Terminal size={16} /> <span className={styles.hideMobileText}>Console</span>
+                </button>
                 <button className={`${styles.actionBtn} ${styles.primary}`} title="Update project (down, pull, up)" onClick={() => handleProjectUpdate(g.proj!)} disabled={updatingAll}>
                   <RefreshCw size={16} /> <span className={styles.hideMobileText}>Update</span>
                 </button>
@@ -984,6 +985,13 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
           >
             <Plus size={16} /> Add Project
+          </button>
+          <button
+            className="glass-button"
+            onClick={() => setConsoleTarget({ title: env.name })}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+          >
+            <Terminal size={16} /> Console
           </button>
           <button
             className="glass-button" 
@@ -1528,9 +1536,7 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
                 <button title="Export Logs" className={styles.actionBtn} onClick={handleExportLogs}>
                   <Download size={18} />
                 </button>
-                <button title="Copy Logs" className={styles.actionBtn} onClick={handleCopyLogs}>
-                  <Copy size={18} />
-                </button>
+                <CopyButton text={currentLogs} label="Copy Logs" />
                 <button title="Scroll to Top" className={styles.actionBtn} onClick={scrollToTop}>
                   <ArrowUp size={18} />
                 </button>
@@ -1733,6 +1739,10 @@ export function ContainerList({ envId, env, isDeploying }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {consoleTarget && (
+        <ProjectConsole envId={envId} {...consoleTarget} onClose={() => setConsoleTarget(null)} />
       )}
 
       {addProjectOpen && (

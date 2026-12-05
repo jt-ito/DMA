@@ -1,4 +1,4 @@
-import { executeCommand, Environment } from './executor';
+import { executeCommand, writeTextFile, Environment } from './executor';
 
 export interface DockerContainer {
   ID: string;
@@ -79,8 +79,9 @@ export async function manageContainer(env: Environment, id: string, action: 'sta
   await executeCommand(env, 'docker', args);
 }
 
-export async function composeCommand(env: Environment, actionCommand: string, workingDir: string, serviceName?: string, configFiles?: string, environmentFiles?: string): Promise<void> {
-  const args = ['compose'];
+// The -f and --env-file options that point docker compose at a project's own files
+export async function composeFileArgs(env: Environment, workingDir: string, configFiles?: string, environmentFiles?: string): Promise<string[]> {
+  const args: string[] = [];
   
   if (configFiles) {
     args.push('-f', configFiles.split(',')[0]);
@@ -100,9 +101,8 @@ export async function composeCommand(env: Environment, actionCommand: string, wo
           const { existsSync } = await import('fs');
           return existsSync(fullPath);
         } else {
-          // Remote: use POSIX shell
-          const { stdout } = await executeCommand(env, `if [ -f "${fullPath}" ]; then echo yes; fi`);
-          return stdout.trim() === 'yes';
+          // Remote: passed as an argument, so the path is never interpreted by the shell
+          return executeCommand(env, 'test', ['-f', fullPath]).then(() => true, () => false);
         }
       };
 
@@ -117,6 +117,12 @@ export async function composeCommand(env: Environment, actionCommand: string, wo
       console.warn("Failed to check for env files", e);
     }
   }
+
+  return args;
+}
+
+export async function composeCommand(env: Environment, actionCommand: string, workingDir: string, serviceName?: string, configFiles?: string, environmentFiles?: string): Promise<void> {
+  const args = ['compose', ...await composeFileArgs(env, workingDir, configFiles, environmentFiles)];
 
   // actionCommand might be 'up -d' which is multiple args
   args.push(...actionCommand.split(' '));
@@ -184,33 +190,21 @@ export async function deployCompose(env: Environment, yamlContent: string, compo
       await composeCommand(env, 'down --rmi all', dir, undefined, composeFilePath, envFilePath);
     }
     
-    if (env.type === 'local') {
-      const fs = await import('fs');
-      fs.writeFileSync(composeFilePath, yamlContent);
-    } else {
-      // For remote we still need to stream the content into a file using shell
-      const delimiter = 'EOF_DOCKER_MANAGER_' + Date.now();
-      await executeCommand(env, `cat << '${delimiter}' > "${composeFilePath}"\n${yamlContent}\n${delimiter}`);
-    }
+    await writeTextFile(env, composeFilePath, yamlContent);
     
     await composeCommand(env, 'pull -q --ignore-pull-failures', dir, undefined, composeFilePath, envFilePath);
     await composeCommand(env, 'up -d --quiet-pull --remove-orphans', dir, undefined, composeFilePath, envFilePath);
   } else {
+    // No saved path: deploy from a temporary file in the working directory (the home folder on a remote server)
     const tempFileName = `docker-compose-temp-${Date.now()}.yml`;
-    if (env.type === 'local') {
-      const fs = await import('fs');
-      const path = await import('path');
-      const tempPath = path.join(process.cwd(), tempFileName);
-      fs.writeFileSync(tempPath, yamlContent);
-      try {
-        await executeCommand(env, 'docker', ['compose', '-f', tempFileName, 'up', '-d'], process.cwd());
-      } finally {
-        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-      }
-    } else {
-      const delimiter = 'EOF_DOCKER_MANAGER_' + Date.now();
-      const command = `cat << '${delimiter}' > ${tempFileName}\n${yamlContent}\n${delimiter}\ndocker compose -f ${tempFileName} up -d && rm ${tempFileName}`;
-      await executeCommand(env, command);
+    const cwd = env.type === 'local' ? process.cwd() : undefined;
+    const tempPath = cwd ? `${cwd}/${tempFileName}` : tempFileName;
+    await writeTextFile(env, tempPath, yamlContent);
+    try {
+      await executeCommand(env, 'docker', ['compose', '-f', tempFileName, 'up', '-d'], cwd);
+    } finally {
+      if (env.type === 'local') await (await import('fs/promises')).rm(tempPath, { force: true });
+      else await executeCommand(env, 'rm', ['-f', tempPath]).catch(() => {});
     }
   }
 }

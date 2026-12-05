@@ -125,6 +125,11 @@
   background: var(--bg-glass);
 }
 
+.actionBtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .actionBtn.danger {
   color: var(--danger);
 }
@@ -408,6 +413,64 @@
     flex-wrap: wrap;
     gap: 0.5rem;
   }
+}
+
+.actionBtn.copied,
+.actionBtn.copied:hover {
+  background: var(--success);
+  border-color: var(--success);
+  color: white;
+  /* pop, hold green, then fade out; ends when the 1800ms reset in handleCopyLogs fires */
+  animation: copyPop 0.35s ease-out, copyFade 0.6s ease-in 1.2s forwards;
+}
+
+.copied svg {
+  animation: iconOut 0.6s ease-in 1.2s forwards;
+}
+
+.copyIcon {
+  animation: iconIn 0.3s ease-out;
+}
+
+/* draw the checkmark stroke */
+.copied svg path {
+  stroke-dasharray: 24;
+  animation: checkDraw 0.4s ease-out 0.1s both;
+}
+
+.actionBtn.copyFailed,
+.actionBtn.copyFailed:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: white;
+}
+
+@keyframes copyPop {
+  50% { transform: scale(1.2); }
+}
+
+@keyframes copyFade {
+  to { background: var(--bg-secondary); border-color: var(--border-glass); }
+}
+
+@keyframes iconOut {
+  to { opacity: 0; }
+}
+
+@keyframes iconIn {
+  from { opacity: 0; }
+}
+
+@keyframes checkDraw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .actionBtn.copied,
+  .copied svg,
+  .copyIcon,
+  .copied svg path { animation: none; }
 }
 
 .modalOverlay {

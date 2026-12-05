@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getEnvironment } from '@/lib/store';
 import { getNetworks, createNetwork } from '@/lib/docker';
-import { EnvIdSchema } from '@/lib/validations';
+import { EnvIdSchema, NetworkNameSchema } from '@/lib/validations';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Environment not found' }, { status: 404 });
     }
     
-    await createNetwork(env, name);
+    await createNetwork(env, NetworkNameSchema.parse(name));
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('Error creating network:', error?.message || error);
@@ -73,7 +73,7 @@ export async function DELETE(request: Request) {
     }
     
     const { removeNetwork } = await import('@/lib/docker');
-    await removeNetwork(env, nameOrId);
+    await removeNetwork(env, NetworkNameSchema.parse(nameOrId));
     return NextResponse.json({ success: true });
   } catch (error: any) {
     if (error instanceof z.ZodError) {
